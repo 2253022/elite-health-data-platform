@@ -1,0 +1,7 @@
+id: health_pipeline
+namespace: prod
+
+tasks:
+  - id: producer
+    type: io.kestra.plugin.scripts.python.Script
+    script: python ingestion/kafka_producer.py

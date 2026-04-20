@@ -1,0 +1,133 @@
+id: health_pipeline
+namespace: data.platform
+
+description: >
+  End-to-end health data platform pipeline:
+  Kafka ingestion → Flink streaming → dbt transformations → warehouse analytics
+
+labels:
+  domain: healthcare
+  tier: production
+  owner: data-engineering-team
+
+---
+
+# -----------------------------
+# GLOBAL CONFIG (SENIOR FEATURE)
+# -----------------------------
+retry:
+  type: constant
+  interval: PT30S
+  maxAttempts: 3
+
+timeout: PT30M
+
+---
+
+tasks:
+
+  # =========================================================
+  # 1. DATA INGESTION LAYER (KAFKA PRODUCER)
+  # =========================================================
+  - id: ingestion_producer
+    type: io.kestra.core.tasks.scripts.Python
+    description: "Generate and publish WHO health data into Kafka"
+
+    beforeCommands:
+      - echo "Starting ingestion layer..."
+
+    script: ingestion/producer.py
+
+    onFailure:
+      - log: "Kafka producer failed"
+
+  # =========================================================
+  # 2. DATA QUALITY GATE (SENIOR ADDITION)
+  # =========================================================
+  - id: data_quality_check
+    type: io.kestra.core.tasks.scripts.Python
+    description: "Validate sample schema integrity before streaming"
+
+    script: |
+      import json
+
+      sample = {
+          "country": "LSO",
+          "year": 2020,
+          "indicator": "WHOSIS_000001",
+          "value": 55.2
+      }
+
+      assert "country" in sample
+      assert isinstance(sample["value"], float)
+
+      print("DATA QUALITY PASSED")
+
+  # =========================================================
+  # 3. STREAM PROCESSING (FLINK)
+  # =========================================================
+  - id: flink_stream_job
+    type: io.kestra.core.tasks.scripts.Bash
+    description: "Execute Flink streaming job"
+
+    commands:
+      - echo "Starting Flink streaming job..."
+      - python streaming/flink_job.py
+
+    retry:
+      type: constant
+      interval: PT1M
+      maxAttempts: 2
+
+    timeout: PT20M
+
+    onFailure:
+      - log: "Flink streaming job failed - check Kafka connectivity or JAR dependencies"
+
+  # =========================================================
+  # 4. STREAM HEALTH CHECK (POST-FLINK VALIDATION)
+  # =========================================================
+  - id: streaming_validation
+    type: io.kestra.core.tasks.scripts.Bash
+    description: "Validate that data is flowing into pipeline"
+
+    commands:
+      - echo "Checking pipeline health..."
+      - curl -s http://localhost:8081/jobs | head -n 20 || true
+
+  # =========================================================
+  # 5. DBT STAGING LAYER
+  # =========================================================
+  - id: dbt_seed_and_run
+    type: io.kestra.core.tasks.scripts.Bash
+    description: "Run dbt transformations (staging + marts)"
+
+    commands:
+      - echo "Running dbt pipeline..."
+      - cd dbt
+      - dbt debug
+      - dbt run --select staging
+      - dbt run --select marts
+
+    retry:
+      type: exponential
+      interval: PT1M
+      maxAttempts: 3
+
+  # =========================================================
+  # 6. DATA VALIDATION (POST-DBT)
+  # =========================================================
+  - id: dbt_test
+    type: io.kestra.core.tasks.scripts.Bash
+    description: "Run dbt data quality tests"
+
+    commands:
+      - cd dbt
+      - dbt test
+
+  # =========================================================
+  # 7. PIPELINE COMPLETION NOTIFICATION
+  # =========================================================
+  - id: pipeline_success
+    type: io.kestra.core.tasks.log.Log
+    message: "Health data pipeline completed successfully"

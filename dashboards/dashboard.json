@@ -1,0 +1,9 @@
+{
+  "title": "Health Metrics",
+  "panels": [
+    {
+      "type": "graph",
+      "title": "Health Trends"
+    }
+  ]
+}

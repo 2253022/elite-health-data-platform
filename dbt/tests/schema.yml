@@ -1,0 +1,10 @@
+version: 2
+
+models:
+  - name: fact_health
+    columns:
+      - name: country
+        tests: [not_null]
+
+      - name: avg_health_score
+        tests: [not_null]
